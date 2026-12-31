@@ -37,9 +37,10 @@ def discover_configs() -> list[str]:
 
 def selected_config(path: str) -> Path:
     """Only accept a file offered by the local configuration picker."""
-    if path not in discover_configs():
+    match = next((item for item in discover_configs() if item == path), None)
+    if match is None:
         raise ValueError("Select an available training configuration.")
-    resolved = (PROJECT_ROOT / path).resolve(strict=True)
+    resolved = (PROJECT_ROOT / match).resolve(strict=True)
     if not resolved.is_relative_to((PROJECT_ROOT / "configs").resolve()) or not resolved.is_file():
         raise ValueError("Invalid configuration path.")
     return resolved
@@ -216,14 +217,22 @@ class TrainingManager:
             "optimizer.use_meta_skill": (True, False),
             "evaluation.use_gate": (True, False),
         }
-        for key, value in overrides.items():
+        if overrides.keys() - choices.keys():
+            return "Select valid training parameters."
+        selected = {}
+        for key, allowed in choices.items():
+            value = overrides.get(key)
             if value is None or value == "":
                 continue
-            if key not in choices or value not in choices[key]:
+            # Pass only canonical UI values to both preflight and the worker.
+            option = next((item for item in allowed if item == value
+                           and isinstance(item, bool) == isinstance(value, bool)), None)
+            if option is None:
                 return "Select valid training parameters."
+            selected[key] = option
 
         env = build_training_env()
-        preflight_error = validate_training_config(config_path, overrides, env)
+        preflight_error = validate_training_config(config_path, selected, env)
         if preflight_error:
             return preflight_error
 
@@ -231,10 +240,7 @@ class TrainingManager:
             sys.executable, "scripts/train.py",
             "--config", config_path,
         ]
-        cfg_options = []
-        for k, v in overrides.items():
-            if v is not None and v != "":
-                cfg_options.append(f"{k}={v}")
+        cfg_options = [f"{key}={value}" for key, value in selected.items()]
         if cfg_options:
             cmd.append("--cfg-options")
             cmd.extend(cfg_options)
