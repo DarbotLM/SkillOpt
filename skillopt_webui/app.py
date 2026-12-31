@@ -35,9 +35,19 @@ def discover_configs() -> list[str]:
             if "_base_" not in p]
 
 
+def selected_config(path: str) -> Path:
+    """Only accept a file offered by the local configuration picker."""
+    if path not in discover_configs():
+        raise ValueError("Select an available training configuration.")
+    resolved = (PROJECT_ROOT / path).resolve(strict=True)
+    if not resolved.is_relative_to((PROJECT_ROOT / "configs").resolve()) or not resolved.is_file():
+        raise ValueError("Invalid configuration path.")
+    return resolved
+
+
 def load_config(path: str) -> dict:
     """Load a YAML config file."""
-    with open(PROJECT_ROOT / path) as f:
+    with selected_config(path).open(encoding="utf-8") as f:
         return yaml.safe_load(f)
 
 
@@ -191,6 +201,26 @@ class TrainingManager:
         with self._lock:
             if self.running:
                 return "⚠️ Training already running. Stop it first."
+
+        try:
+            config_path = str(selected_config(config_path))
+        except (OSError, ValueError) as exc:
+            return str(exc)
+        choices = {
+            "optimizer.learning_rate": range(1, 33),
+            "optimizer.lr_scheduler": ("cosine", "linear", "constant", "autonomous"),
+            "train.num_epochs": range(1, 9),
+            "train.batch_size": range(10, 101, 5),
+            "gradient.analyst_workers": range(1, 33),
+            "optimizer.use_slow_update": (True, False),
+            "optimizer.use_meta_skill": (True, False),
+            "evaluation.use_gate": (True, False),
+        }
+        for key, value in overrides.items():
+            if value is None or value == "":
+                continue
+            if key not in choices or value not in choices[key]:
+                return "Select valid training parameters."
 
         env = build_training_env()
         preflight_error = validate_training_config(config_path, overrides, env)
